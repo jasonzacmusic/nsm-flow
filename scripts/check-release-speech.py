@@ -46,6 +46,12 @@ def run(directory):
             env={**os.environ, "HF_HOME": str(directory)}, timeout=180)
         result = json.loads(raw)
         print(wav.name, result, flush=True)
+        if wav.name == "lesson.wav":
+            chord_text = re.sub(r"[^a-z0-9]", "", result["text"].lower())
+            if "cm7" in chord_text or "cminor" in chord_text:
+                print("::warning::Lesson ended in C minor. Expected C major seven.")
+            elif not any(key in chord_text for key in ("cmaj7", "cmajor7", "cmajorseven")):
+                print("::warning::Could not confirm C major seven. Review the lesson.")
         words = re.findall(r"[a-z]+", result["text"].lower())
         if not words or (wav == sample and not {"ask", "country", "you"} <= set(words)):
             raise ValueError(f"Unexpected transcript for {wav.name}")

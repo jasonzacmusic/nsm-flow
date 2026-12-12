@@ -174,8 +174,26 @@ jobs:
           path: shots/
 
   # Opt in separately. No account, microphone, cloud inference or paid Mac runner.
-  speech:
+  speech-fixture:
     if: inputs.platforms == 'speech' && inputs.tag == 'v0.3.0-alpha.8'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Generate one lesson for both platforms
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng sox
+          espeak-ng -s 145 -w input.wav "Play D minor seven, G seven, C major seven."
+          sox -R input.wav -r 16000 -c 1 -b 16 lesson.wav
+          sha256sum lesson.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-lesson
+          path: lesson.wav
+          retention-days: 7
+
+  speech:
+    needs: speech-fixture
     strategy:
       fail-fast: false
       matrix:
@@ -186,6 +204,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-lesson
       - name: Check installed DEB with speech and an additional synthetic lesson
         if: runner.os == 'Linux'
         run: |
@@ -193,9 +214,7 @@ jobs:
           curl -fsSL "$BASE/NSM-Flow-linux-x64.deb" -o flow.deb
           echo "b945a265993a9fbb2c13ab8da72d5334966b1feb66ade78ff3a30bc238341f3b  flow.deb" | sha256sum -c -
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ./flow.deb xvfb dbus-x11 libegl1 libgl1-mesa-dri espeak-ng sox
-          espeak-ng -s 145 -w input.wav "Play D minor seven, G seven, C major seven."
-          sox input.wav -r 16000 -c 1 -b 16 lesson.wav
+          sudo apt-get install -y -qq ./flow.deb xvfb dbus-x11 libegl1 libgl1-mesa-dri
           export HANDY_NO_GTK_LAYER_SHELL=1 LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a dbus-run-session -- python3 scripts/check-release-speech.py /usr/bin/nsm-flow lesson.wav
       - name: Check installed Windows EXE with speech
@@ -210,4 +229,4 @@ jobs:
           $exe = Get-ChildItem "$env:LOCALAPPDATA", 'C:\Program Files' -Recurse -Filter '*.exe' -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match 'NSM Flow' -and $_.Name -notmatch 'unins|uninstall' } | Select-Object -First 1
           if (-not $exe) { throw 'NSM Flow missing' }
-          python scripts/check-release-speech.py $exe.FullName
+          python scripts/check-release-speech.py $exe.FullName lesson.wav

@@ -12,7 +12,7 @@ on:
         required: true
         default: v0.3.0-alpha.8
       platforms:
-        description: all, windows, linux or mac
+        description: all, windows, linux, mac or speech (alpha.8 EXE + DEB)
         required: false
         default: all
 
@@ -133,7 +133,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, file: NSM-Flow-mac-Apple-Silicon.dmg, label: apple-silicon }
+          - {
+              os: macos-15,
+              file: NSM-Flow-mac-Apple-Silicon.dmg,
+              label: apple-silicon,
+            }
           - { os: macos-15-intel, file: NSM-Flow-mac-Intel.dmg, label: intel }
     runs-on: ${{ matrix.os }}
     steps:
@@ -168,3 +172,42 @@ jobs:
         with:
           name: shot-mac-${{ matrix.label }}
           path: shots/
+
+  # Opt in separately. No account, microphone, cloud inference or paid Mac runner.
+  speech:
+    if: inputs.platforms == 'speech' && inputs.tag == 'v0.3.0-alpha.8'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check installed DEB with speech and an additional synthetic lesson
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          curl -fsSL "$BASE/NSM-Flow-linux-x64.deb" -o flow.deb
+          echo "b945a265993a9fbb2c13ab8da72d5334966b1feb66ade78ff3a30bc238341f3b  flow.deb" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./flow.deb xvfb dbus-x11 libegl1 libgl1-mesa-dri espeak-ng sox
+          espeak-ng -s 145 -w input.wav "Play D minor seven, G seven, C major seven."
+          sox input.wav -r 16000 -c 1 -b 16 lesson.wav
+          export HANDY_NO_GTK_LAYER_SHELL=1 LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a dbus-run-session -- python3 scripts/check-release-speech.py /usr/bin/nsm-flow lesson.wav
+      - name: Check installed Windows EXE with speech
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest "$env:BASE/NSM-Flow-windows-x64-setup.exe" -OutFile setup.exe
+          if ((Get-FileHash setup.exe).Hash -ne 'e5510b0144ad93d68cb4e69ac164b6b03f132cf0b76e590e20084cd02b5a861f') { throw 'Installer checksum mismatch' }
+          $install = Start-Process ./setup.exe -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Install failed' }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA", 'C:\Program Files' -Recurse -Filter '*.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'NSM Flow' -and $_.Name -notmatch 'unins|uninstall' } | Select-Object -First 1
+          if (-not $exe) { throw 'NSM Flow missing' }
+          python scripts/check-release-speech.py $exe.FullName

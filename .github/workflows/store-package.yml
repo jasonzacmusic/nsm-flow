@@ -28,7 +28,7 @@ on:
       build_run_id:
         description: Reuse the app build from this earlier run of this workflow (blank = build now)
         required: false
-        default: ''
+        default: ""
 
 permissions:
   contents: read

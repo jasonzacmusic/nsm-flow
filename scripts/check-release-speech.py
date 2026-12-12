@@ -1,0 +1,56 @@
+"""Usage: python scripts/check-release-speech.py BIN [lesson.wav] on a clean runner.
+
+Runs the installed desktop binary without a microphone or a clipboard.
+The public English recording gates engine health. Inspect lesson output separately.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+REPO = "handy-computer/whisper-small-gguf"
+REV = "4afdc7942ecf1997f359deae48a63506b062eac4"
+MODEL = "whisper-small-Q8_0.gguf"
+
+
+def fetch(url, path, sha):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["curl", "--fail", "-sSL", "--retry", "2", "--max-time", "180",
+                    url, "-o", str(path)], check=True)
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1048576), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != sha:
+        raise ValueError(f"Wrong checksum for {path.name}")
+
+
+def run(directory):
+    cache = directory / "hub" / ("models--" + REPO.replace("/", "--"))
+    fetch(f"https://huggingface.co/{REPO}/resolve/{REV}/{MODEL}",
+          cache / "snapshots" / REV / MODEL,
+          "9b9c8811bbcc82a7766f0fb0925614bdacb0923b2cc630daeac17108b655b860")
+    (cache / "refs").mkdir()
+    (cache / "refs/main").write_text(REV, encoding="ascii")
+    sample = directory / "jfk.wav"
+    fetch("https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav",
+          sample, "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e")
+    for wav in [sample, *map(Path, sys.argv[2:])]:
+        raw = subprocess.check_output(
+            [sys.argv[1], "--transcribe-file", str(wav), "--model", f"{REPO}/{MODEL}",
+             "--repeat", "2", "--json"],
+            env={**os.environ, "HF_HOME": str(directory)}, timeout=180)
+        result = json.loads(raw)
+        print(wav.name, result, flush=True)
+        words = re.findall(r"[a-z]+", result["text"].lower())
+        if not words or (wav == sample and not {"ask", "country", "you"} <= set(words)):
+            raise ValueError(f"Unexpected transcript for {wav.name}")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        run(Path(tmp))
